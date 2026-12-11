@@ -2248,6 +2248,36 @@ ST_FUNC void gen_struct_copy(int size)
     o(0x5756); /* push rsi, rdi */
 #endif
     gv2(RC_RDI, RC_RSI);
+#ifndef TCC_TARGET_PE
+    if (size >= 8 && size <= 128) {
+        /* A few words go one at a time through xmm15, a register no value is kept in and a called function
+           may change: `rep movsq` takes tens of cycles to start and each `movsq` four. A word at a time, and
+           not two, because a load of two words waits for the two stores that wrote them one by one. Where
+           the size is no multiple of 8, the last 8 bytes are moved again; source and destination are one
+           object or two apart. */
+        int at = 0, store;
+        for (;;) {
+            if (at + 8 > size)
+                at = size - 8;
+            for (store = 0; store < 2; store++) {
+                /* movq at(%rsi),%xmm15 ; movq %xmm15,at(%rdi) */
+                o(store ? 0xd60f4466 : 0x7e0f44f3);
+                if (at == 0) {
+                    g(0x3e + store);
+                } else {
+                    g(0x7e + store);
+                    g(at);
+                }
+            }
+            at += 8;
+            if (at >= size)
+                break;
+        }
+        vpop();
+        vpop();
+        return;
+    }
+#endif
     if (n <= 4) {
         while (n)
             o(0xa548), --n;
